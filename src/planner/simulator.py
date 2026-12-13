@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from .coordinator import CoordinationResult, Evaluator, coordinate_once
 from .evaluator import evaluate
 from .state import WorldState
+
+Planner = Callable[[WorldState], CoordinationResult]
 
 
 @dataclass(frozen=True)
@@ -25,22 +28,37 @@ class SimulationResult:
     def states(self) -> tuple[WorldState, ...]:
         """Executed trajectory, excluding rejected proposals."""
         initial = self.steps[0].before if self.steps else self.final_state
-        return (initial, *(step.result.next_state for step in self.steps if step.result.accepted))
+        return (
+            initial,
+            *(step.result.next_state for step in self.steps if step.result.accepted),
+        )
 
 
 def run(
-    initial_state: WorldState, max_steps: int = 250, *, evaluator: Evaluator = evaluate
+    initial_state: WorldState,
+    max_steps: int = 250,
+    *,
+    evaluator: Evaluator = evaluate,
+    planner: Planner | None = None,
+    stop_on_stall_or_cycle: bool = True,
 ) -> SimulationResult:
     if type(max_steps) is not int or max_steps < 0:
         raise ValueError("max_steps must be a nonnegative integer")
+
     state = initial_state
     logs: list[StepLog] = []
+
     if state.goal_reached:
         return SimulationResult((), state, True, "goal_reached")
-    visited = {_configuration(state)}
+
+    visited = {_configuration(state)} if stop_on_stall_or_cycle else set()
 
     for _ in range(max_steps):
-        result = coordinate_once(state, evaluator=evaluator)
+        if planner is None:
+            result = coordinate_once(state, evaluator=evaluator)
+        else:
+            result = planner(state)
+
         logs.append(StepLog(state.timestep, state, result))
 
         if not result.accepted:
@@ -48,14 +66,20 @@ def run(
             return SimulationResult(tuple(logs), state, False, "rejected")
 
         state = result.next_state
+
         if state.goal_reached:
             return SimulationResult(tuple(logs), state, True, "goal_reached")
-        if all(action.kind == "WAIT" for action in result.actions.values()):
-            return SimulationResult(tuple(logs), state, False, "stalled")
-        configuration = _configuration(state)
-        if configuration in visited:
-            return SimulationResult(tuple(logs), state, False, "cycle_detected")
-        visited.add(configuration)
+
+        if stop_on_stall_or_cycle:
+            if all(action.kind == "WAIT" for action in result.actions.values()):
+                return SimulationResult(tuple(logs), state, False, "stalled")
+
+            configuration = _configuration(state)
+
+            if configuration in visited:
+                return SimulationResult(tuple(logs), state, False, "cycle_detected")
+
+            visited.add(configuration)
 
     return SimulationResult(tuple(logs), state, False, "step_limit")
 
