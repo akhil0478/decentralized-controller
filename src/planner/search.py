@@ -12,9 +12,7 @@ def legal_joint_actions(
 ) -> list[dict[int, Action]]:
     """Enumerate every legal simultaneous action combination."""
 
-    agent_ids = tuple(
-        sorted(agent.agent_id for agent in state.agents)
-    )
+    agent_ids = tuple(sorted(agent.agent_id for agent in state.agents))
 
     possible_actions = all_actions()
 
@@ -24,9 +22,7 @@ def legal_joint_actions(
         possible_actions,
         repeat=len(agent_ids),
     ):
-        actions = dict(
-            zip(agent_ids, combination, strict=True)
-        )
+        actions = dict(zip(agent_ids, combination, strict=True))
 
         legal, _ = joint_action_legal(state, actions)
 

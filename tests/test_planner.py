@@ -13,14 +13,11 @@ from src.planner.transition import transition
 
 
 class JointActionTests(unittest.TestCase):
-
     def test_all_returned_actions_are_legal(self):
         state = make_initial_state()
 
         for actions in legal_joint_actions(state):
-            legal, reason = joint_action_legal(
-                state, actions
-            )
+            legal, reason = joint_action_legal(state, actions)
             self.assertTrue(legal, reason)
 
     def test_default_joint_action_count(self):
@@ -102,10 +99,7 @@ class JointActionTests(unittest.TestCase):
     def test_all_wait_is_available(self):
         state = make_initial_state()
 
-        wait = {
-            agent.agent_id: Action("WAIT")
-            for agent in state.agents
-        }
+        wait = {agent.agent_id: Action("WAIT") for agent in state.agents}
 
         self.assertIn(
             wait,
@@ -136,10 +130,7 @@ class JointActionTests(unittest.TestCase):
 
 def wait_planner(state):
 
-    actions = {
-        agent.agent_id: Action("WAIT")
-        for agent in state.agents
-    }
+    actions = {agent.agent_id: Action("WAIT") for agent in state.agents}
 
     next_state = transition(state, actions)
 
@@ -156,7 +147,6 @@ def wait_planner(state):
 
 
 class PlannerInterfaceTests(unittest.TestCase):
-
     def test_custom_planner_is_used(self):
         state = make_initial_state()
 
