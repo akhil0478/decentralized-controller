@@ -93,6 +93,56 @@ can be passed as `run(state, evaluator=my_evaluator)` and receive `(state, movem
   negative proximity risk, and negative movement cost. Logged tuples are authoritative;
   the optional weighted `Score.scalar()` display is not equivalent to that ordering.
 
+## Shared policy-value CNN
+
+Install the optional training dependency in the project's environment:
+
+```bash
+python -m pip install -r requirements-ml.txt
+python -m src.planner.training --checkpoint outputs/milestone3/policy_value.pt
+```
+
+The warm-start command generates short, exact BFS demonstrations on seeded 3×3 grids
+with two agents and one block. Its default split uses 32 training, 8 validation, and
+8 test scenarios with disjoint source/destination/obstacle layouts. Each successful
+continuation supplies a discounted value target. The same position with a time budget
+shorter than its exact solution supplies a zero-value target. The command reports losses,
+policy accuracy, and held-out planning results after reloading the saved checkpoint.
+It selects weights using validation loss and evaluates the test split at the end.
+
+Five spatial channels describe obstacles, source, destination, empty agents, and carrying
+agents. Four global features describe inventory, stack progress, block count, and time
+remaining. Two convolutional layers feed a shared seven-action policy head at each agent
+cell and one team-value head. The architecture accepts different grid sizes and fleet sizes.
+The initial training distribution covers tiny one-block tasks.
+
+Run a saved model through the standard simulation entry point:
+
+```bash
+python -m src.planner.main --planner cnn-puct \
+  --checkpoint outputs/milestone3/policy_value.pt \
+  --grid-size 3 --blocks 1 --max-steps 16 --simulations 128 --json
+```
+
+Add `--animate` to show the executed trajectory. `--planner uct` and `--planner puct`
+run the heuristic-guided search baselines. Search controllers continue through waits
+and repeated configurations until completion or the episode timestep limit.
+
+CNN action masks come from full legal joint-action enumeration, preserving moves into
+simultaneously vacated cells. Products of the agents' policy probabilities form joint
+priors, which are normalized over legal joint moves. Exact simulator checks validate
+execution. A per-search prediction cache shares policy and value inference results.
+Checkpoints include encoding and action-order metadata and are replaced atomically.
+
+```bash
+python -m unittest tests.test_neural -v
+```
+
+These tests include tiny-batch overfitting, checkpoint round trips, independent model
+copies, deadline handling, legal action masks, and training/inference CLI smoke runs.
+CNN tests skip when PyTorch is absent. Training uses demonstration supervision.
+Search-guided self-play training is the next milestone.
+
 ## Current limits
 
 This remains an **in-process coordination prototype**. A single coordinator implements
@@ -104,8 +154,9 @@ reject useful detours around obstacles and other robots; it does not guarantee t
 completion for every solvable map or prevent every cooperative deadlock. Agents may
 occupy source and destination cells because those cells are service locations, not obstacles.
 
-Neural policies, self-play training, MCTS/PUCT, learned world models, physical robot
-control, communication faults, and real-time sensing are not implemented.
+Joint-action UCT and PUCT and a warm-started policy-value CNN run through the same simulator.
+Self-play training, learned world models, physical robot control, communication faults,
+and real-time sensing are future development stages.
 
 ## Development direction
 

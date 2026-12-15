@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from math import inf, isfinite, log, sqrt
+from time import perf_counter
 
 from .actions import Action
 from .coordinator import CoordinationResult
@@ -113,6 +114,35 @@ class SearchResult:
     statistics: tuple[ActionStatistics, ...]
 
 
+@dataclass(frozen=True)
+class RootActionProgress:
+    actions: tuple[tuple[int, Action], ...]
+    visits: int
+    mean_value: float
+    prior: float
+
+
+@dataclass(frozen=True)
+class MCTSProgress:
+    """A read-only snapshot taken after a simulation has backed up its value."""
+
+    mode: str
+    timestep: int
+    completed: int
+    budget: int
+    elapsed_seconds: float
+    mean_root_value: float
+    root_actions: tuple[RootActionProgress, ...]
+
+    @property
+    def normalized_entropy(self) -> float:
+        """Shannon entropy of visit shares, divided by log(number of legal actions)."""
+        if len(self.root_actions) <= 1 or self.completed == 0:
+            return 0.0
+        shares = (action.visits / self.completed for action in self.root_actions if action.visits)
+        return -sum(share * log(share) for share in shares) / log(len(self.root_actions))
+
+
 def search_mcts(
     state: WorldState,
     *,
@@ -122,8 +152,15 @@ def search_mcts(
     exploration: float = 1.4,
     discount: float = 0.99,
     leaf_value: Callable[[WorldState], float] = heuristic_value,
+    policy_prior: Callable[[WorldState, list[dict[int, Action]]], Sequence[float]] | None = None,
+    on_progress: Callable[[MCTSProgress], None] | None = None,
+    report_every: int = 128,
 ) -> SearchResult:
-    for name, value in (("simulations", simulations), ("max_depth", max_depth)):
+    for name, value in (
+        ("simulations", simulations),
+        ("max_depth", max_depth),
+        ("report_every", report_every),
+    ):
         if type(value) is not int or value < 1:
             raise ValueError(f"{name} must be a positive integer")
 
@@ -147,8 +184,10 @@ def search_mcts(
         return edge.mean_value + exploration * bonus
 
     root = Node(state)
+    search_start = perf_counter() if on_progress is not None else 0.0
+    observer_seconds = 0.0
 
-    for _ in range(simulations):
+    for completed in range(1, simulations + 1):
         node = root
         path = []
 
@@ -158,7 +197,24 @@ def search_mcts(
 
             if not node.edges:
                 actions = legal_joint_actions(node.state)
-                node.edges = [Edge(action, 1.0 / len(actions)) for action in actions]
+                priors = (
+                    [1.0] * len(actions)
+                    if policy_prior is None
+                    else [float(value) for value in policy_prior(node.state, actions)]
+                )
+                if len(priors) != len(actions) or any(
+                    not isfinite(value) or value < 0 for value in priors
+                ):
+                    raise ValueError(
+                        "Policy priors must be finite nonnegative weights, one per action"
+                    )
+                total = sum(priors)
+                if not isfinite(total) or total <= 0:
+                    raise ValueError("Policy priors must have a finite positive sum")
+                node.edges = [
+                    Edge(action, prior / total)
+                    for action, prior in zip(actions, priors, strict=True)
+                ]
 
             edge = max(node.edges, key=lambda candidate: selection_score(node, candidate))
             path.append((node, edge))
@@ -182,6 +238,31 @@ def search_mcts(
             edge.value_sum += value
             parent.visits += 1
 
+        if on_progress is not None and (
+            completed in (1, simulations) or completed % report_every == 0
+        ):
+            now = perf_counter()
+            on_progress(
+                MCTSProgress(
+                    mode=mode,
+                    timestep=state.timestep,
+                    completed=completed,
+                    budget=simulations,
+                    elapsed_seconds=now - search_start - observer_seconds,
+                    mean_root_value=sum(edge.value_sum for edge in root.edges) / completed,
+                    root_actions=tuple(
+                        RootActionProgress(
+                            tuple(sorted(edge.actions.items())),
+                            edge.visits,
+                            edge.mean_value,
+                            edge.prior,
+                        )
+                        for edge in root.edges
+                    ),
+                )
+            )
+            observer_seconds += perf_counter() - now
+
     best = max(root.edges, key=lambda edge: (edge.visits, edge.mean_value))
     statistics = tuple(
         ActionStatistics(edge.actions, edge.visits, edge.mean_value, edge.prior)
@@ -192,13 +273,27 @@ def search_mcts(
 
 
 def plan_mcts(
-    state: WorldState, *, simulations: int = 512, max_depth: int = 16, mode: str = "uct"
+    state: WorldState,
+    *,
+    simulations: int = 512,
+    max_depth: int = 16,
+    mode: str = "uct",
+    discount: float = 0.99,
+    leaf_value: Callable[[WorldState], float] = heuristic_value,
+    policy_prior: Callable[[WorldState, list[dict[int, Action]]], Sequence[float]] | None = None,
+    on_progress: Callable[[MCTSProgress], None] | None = None,
+    report_every: int = 128,
 ) -> CoordinationResult:
     search = search_mcts(
         state,
         simulations=simulations,
         max_depth=max_depth,
         mode=mode,
+        discount=discount,
+        leaf_value=leaf_value,
+        policy_prior=policy_prior,
+        on_progress=on_progress,
+        report_every=report_every,
     )
     next_state = transition(state, search.actions)
 

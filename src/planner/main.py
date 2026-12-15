@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 from collections.abc import Sequence
+from functools import partial
+from pathlib import Path
 
 from .constants import BLOCK_COUNT, GRID_SIZE
 from .simulator import SimulationResult, run
@@ -15,6 +17,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--max-steps", type=int, default=250)
     parser.add_argument("--grid-size", type=int, default=GRID_SIZE)
     parser.add_argument("--blocks", type=int, default=BLOCK_COUNT)
+    parser.add_argument(
+        "--planner", choices=("greedy", "uct", "puct", "cnn-puct"), default="greedy"
+    )
+    parser.add_argument("--checkpoint", type=Path, help="Trained checkpoint for cnn-puct.")
+    parser.add_argument("--simulations", type=int, default=128)
+    parser.add_argument("--search-depth", type=int, default=16)
+    parser.add_argument("--torch-threads", type=int, default=1)
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--quiet", action="store_true", help="Print only the summary.")
     output.add_argument("--json", action="store_true", help="Print a machine-readable summary.")
@@ -22,10 +31,48 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--animate", action="store_true", help="Show the executed trajectory with Matplotlib."
     )
     args = parser.parse_args(argv)
+    if min(args.simulations, args.search_depth, args.torch_threads) < 1:
+        parser.error("simulations, search-depth, and torch-threads must be positive")
+    if args.planner == "cnn-puct" and args.checkpoint is None:
+        parser.error("cnn-puct requires --checkpoint")
+    if args.checkpoint is not None and args.planner != "cnn-puct":
+        parser.error("--checkpoint requires --planner cnn-puct")
     try:
         state = make_initial_state(grid_size=args.grid_size, block_count=args.blocks)
-        result = run(state, max_steps=args.max_steps)
-    except ValueError as exc:
+        planner = None
+        if args.planner in {"uct", "puct"}:
+            from .mcts import plan_mcts
+
+            planner = partial(
+                plan_mcts,
+                mode=args.planner,
+                simulations=args.simulations,
+                max_depth=args.search_depth,
+            )
+        elif args.planner == "cnn-puct":
+            import torch
+
+            from .neural import NeuralPlanner, load_checkpoint
+
+            torch.set_num_threads(args.torch_threads)
+            model, checkpoint = load_checkpoint(args.checkpoint)
+            planner = NeuralPlanner(
+                model,
+                episode_end=state.timestep + args.max_steps,
+                simulations=args.simulations,
+                max_depth=args.search_depth,
+                discount=checkpoint["discount"],
+            )
+        result = run(
+            state, max_steps=args.max_steps, planner=planner, stop_on_stall_or_cycle=planner is None
+        )
+    except ModuleNotFoundError as exc:
+        if exc.name == "torch":
+            parser.error(
+                "Install CNN dependencies with python -m pip install -r requirements-ml.txt"
+            )
+        raise
+    except (ValueError, RuntimeError, OSError) as exc:
         parser.error(str(exc))
 
     if args.json:
@@ -45,7 +92,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             )
         )
     else:
-        print("Decentralized Multi-Agent Planner - deterministic baseline")
+        planner_label = "deterministic baseline" if args.planner == "greedy" else args.planner
+        print(f"Decentralized Multi-Agent Planner - {planner_label}")
         print("=" * 54)
         print(f"Success: {result.success}")
         print(f"Termination: {result.termination_reason}")
