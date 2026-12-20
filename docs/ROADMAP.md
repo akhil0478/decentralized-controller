@@ -15,10 +15,11 @@ checkpoints, reports and reproducible references. Work on an independent branch
    BFS as an independent reference. The fixed benchmark and exhaustive 2×2 oracle
    verification are documented in [V2_BASELINE.md](V2_BASELINE.md). Further,
    broader validation and scalability measurements should precede large data runs.
-3. **Curriculum and expert dataset.** Enumerate valid small worlds, solve with A*,
-   keep solvability and budget status distinct, extract legal optimal demonstrations,
-   and separate training, validation and test scenarios. Gradually expand grid size,
-   agent count, and task difficulty as specified.
+3. **Curriculum and expert dataset.** Implemented and verified locally: exact
+   reverse-graph enumeration for C1–C4, with every state independently checked
+   against A*, and sampled A* recovery episodes for C5–C7. See
+   [V2_CURRICULUM.md](V2_CURRICULUM.md) for coverage, data schema, and reproduction.
+   Generating later-level pilot data does not authorize training advancement.
 4. **Agent-specific model.** Introduce the revised nine-channel representation and
    shared CNN in a separate, versioned checkpoint format.
 5. **Masked expert supervision.** Set illegal logits to negative infinity before
@@ -27,7 +28,7 @@ checkpoints, reports and reproducible references. Work on an independent branch
 Later milestones follow the detailed V2 specification for search-guided learning,
 evaluation and decentralized cooperation; this page summarizes only the first five.
 
-Milestones 3 onward are future work: the retained five-channel model, training and
+Milestones 4 onward are future work: the retained five-channel model, training and
 self-play modules are V1 references, not implementations of the V2 curriculum.
 
 ## Original V1 roadmap (historical context)

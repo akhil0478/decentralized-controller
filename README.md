@@ -54,6 +54,24 @@ does not guarantee a solution within an arbitrary search budget. The simulation
 executes its selected plan through the same transition checks as every other planner.
 See [V2 baseline verification](docs/V2_BASELINE.md) for measured results.
 
+## V2 expert curriculum (Milestone 3)
+
+Generate exact 2×2 data and optional sampled 3×3 pilot demonstrations without
+PyTorch. Each record includes exact teacher status, optimal cost and action
+labels, deadline-aware value and policy enable flags, and stable layout-group
+partitions. Previous models and experiment outputs remain untouched.
+
+```bash
+python -m src.planner.expert_dataset generate --output outputs/v2/curriculum-repeat \
+  --levels C1 C2 C3 C4 C5 C6 C7 --seed 19
+python -m src.planner.expert_dataset verify --output outputs/v2/curriculum-repeat
+```
+
+Omit `--levels` to generate only C1–C4. Larger pilots do not authorize
+advancement through training. Existing output directories cannot be overwritten.
+See [V2 curriculum and coverage](docs/V2_CURRICULUM.md) for the schema,
+horizon conventions, splits, and measured results.
+
 ## Scenarios and results
 
 ```bash
