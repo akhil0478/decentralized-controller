@@ -72,6 +72,21 @@ advancement through training. Existing output directories cannot be overwritten.
 See [V2 curriculum and coverage](docs/V2_CURRICULUM.md) for the schema,
 horizon conventions, splits, and measured results.
 
+## V2 agent-specific policy/value CNN (Milestone 4)
+
+The new model is separate from the V1 CNN. It uses nine spatial channels, seven
+normalized scalar inputs, shared convolutional weights, seven raw action logits
+per agent and an ego-independent team-value head. It accepts different grid sizes
+and fleet sizes without architecture changes. No new model has been trained yet.
+
+```bash
+python -m unittest tests.test_neural_v2 -v
+python scripts/verify_neural_v2.py --dataset outputs/v2/curriculum-m3-seed19
+```
+
+See [V2 neural architecture](docs/V2_NEURAL_ARCHITECTURE.md) for shapes,
+normalizers, checkpoint compatibility and the full dataset audit.
+
 ## Scenarios and results
 
 ```bash

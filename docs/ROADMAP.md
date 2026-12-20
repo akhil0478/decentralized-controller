@@ -20,15 +20,17 @@ checkpoints, reports and reproducible references. Work on an independent branch
    against A*, and sampled A* recovery episodes for C5–C7. See
    [V2_CURRICULUM.md](V2_CURRICULUM.md) for coverage, data schema, and reproduction.
    Generating later-level pilot data does not authorize training advancement.
-4. **Agent-specific model.** Introduce the revised nine-channel representation and
-   shared CNN in a separate, versioned checkpoint format.
+4. **Agent-specific model.** Implemented and verified locally: nine-channel ego
+   views, shared three-layer convolutional trunk, raw seven-action policy head,
+   ego-independent global value head, and V2 checkpoint metadata. See
+   [V2_NEURAL_ARCHITECTURE.md](V2_NEURAL_ARCHITECTURE.md). No training yet.
 5. **Masked expert supervision.** Set illegal logits to negative infinity before
    softmax, leaving legal logits unchanged; learn policy and value under the new
    expert dataset and evaluate held-out tasks.
 Later milestones follow the detailed V2 specification for search-guided learning,
 evaluation and decentralized cooperation; this page summarizes only the first five.
 
-Milestones 4 onward are future work: the retained five-channel model, training and
+Milestones 5 onward are future work: the retained five-channel model, training and
 self-play modules are V1 references, not implementations of the V2 curriculum.
 
 ## Original V1 roadmap (historical context)
