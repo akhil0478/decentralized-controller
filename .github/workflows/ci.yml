@@ -22,7 +22,9 @@ jobs:
       - run: ruff format --check .
       - run: python -m unittest discover -s tests -v
       - run: python -m src.planner.main --json
+      - run: python -m src.planner.main --planner astar --grid-size 3 --blocks 1 --json
       - run: python scripts/run_demo.py --quiet
+      - run: python scripts/benchmark_v2.py
 
   cnn-tests:
     runs-on: ubuntu-latest
@@ -35,4 +37,4 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install -r requirements-ml.txt --index-url https://download.pytorch.org/whl/cpu
-      - run: python -m unittest tests.test_neural -v
+      - run: python -m unittest tests.test_neural tests.test_selfplay -v

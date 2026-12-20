@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .coordinator import CoordinationResult, Evaluator, coordinate_once
 from .evaluator import evaluate
 from .state import WorldState
+from .transition import transition
 
 Planner = Callable[[WorldState], CoordinationResult]
 
@@ -58,6 +59,32 @@ def run(
             result = coordinate_once(state, evaluator=evaluator)
         else:
             result = planner(state)
+
+        # Treat a planner's successor as a claim, never as authoritative state.
+        # Freeze the action dictionary relative to later planner calls.
+        if isinstance(result.actions, dict):
+            result = replace(result, actions=dict(result.actions))
+        if result.accepted:
+            reason = None
+            try:
+                successor = transition(state, result.actions)
+            except ValueError as exc:
+                reason = str(exc)
+            else:
+                if result.next_state != successor:
+                    reason = "Planner successor does not match the authoritative transition"
+                else:
+                    result = replace(result, next_state=successor)
+            if reason is not None:
+                result = replace(
+                    result,
+                    accepted=False,
+                    rejection_reason=reason,
+                    communication_events=(
+                        *result.communication_events,
+                        f"SIMULATOR_REJECTED {reason}",
+                    ),
+                )
 
         logs.append(StepLog(state.timestep, state, result))
 

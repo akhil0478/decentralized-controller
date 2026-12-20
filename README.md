@@ -34,6 +34,26 @@ python -m unittest discover -s tests -v
 Animation tests skip when Matplotlib is absent; CI installs it and runs them without a GUI.
 Install `requirements.txt` instead if you need animation without the development tools.
 
+## Exact planning: A*
+
+A* is the primary exact planner and demonstration expert. It minimizes **joint
+timesteps**, allowing agents to move, wait, pick up, and drop simultaneously. It
+uses obstacle-aware lower bounds while retaining every legal joint action. BFS
+remains an independent reference for small problems and historical experiments.
+
+```bash
+python3 -m src.planner.main --planner astar --grid-size 3 --blocks 1 --max-states 30000 --json
+python3 -m src.planner.main --planner bfs --grid-size 3 --blocks 1 --max-states 30000 --json
+python3 scripts/benchmark_v2.py --include-mcts --output outputs/v2/baseline-run.json
+```
+
+An exact search can prove a task unsolvable or exhaust its distinct-configuration
+budget without proving anything about solvability. Those outcomes are reported
+separately. A* chooses a minimum-makespan plan when it finishes successfully; it
+does not guarantee a solution within an arbitrary search budget. The simulation
+executes its selected plan through the same transition checks as every other planner.
+See [V2 baseline verification](docs/V2_BASELINE.md) for measured results.
+
 ## Scenarios and results
 
 ```bash
@@ -75,6 +95,8 @@ may therefore require a different stopping policy.
 `result.states` contains only the initial state and executed transitions, and is the
 trajectory used by animation. A rejection never changes the world. Alternative evaluators
 can be passed as `run(state, evaluator=my_evaluator)` and receive `(state, movement_cost)`.
+The simulator independently recomputes each accepted proposal's successor with
+the authoritative transition function, rejecting illegal actions and mismatched states.
 
 ## Planning and safety rules
 
@@ -93,22 +115,25 @@ can be passed as `run(state, evaluator=my_evaluator)` and receive `(state, movem
   negative proximity risk, and negative movement cost. Logged tuples are authoritative;
   the optional weighted `Score.scalar()` display is not equivalent to that ordering.
 
-## Shared policy-value CNN
+## Legacy shared policy-value CNN (V1 architecture)
 
 Install the optional training dependency in the project's environment:
 
 ```bash
 python -m pip install -r requirements-ml.txt
-python -m src.planner.training --checkpoint outputs/milestone3/policy_value.pt
+python -m src.planner.training --expert astar --checkpoint outputs/v2/legacy-architecture-astar.pt
 ```
 
-The warm-start command generates short, exact BFS demonstrations on seeded 3×3 grids
+The warm-start command generates short, exact A* demonstrations on seeded 3×3 grids
 with two agents and one block. Its default split uses 32 training, 8 validation, and
 8 test scenarios with disjoint source/destination/obstacle layouts. Each successful
 continuation supplies a discounted value target. The same position with a time budget
 shorter than its exact solution supplies a zero-value target. The command reports losses,
 policy accuracy, and held-out planning results after reloading the saved checkpoint.
 It selects weights using validation loss and evaluates the test split at the end.
+Use `--expert bfs` and a fresh checkpoint path to reproduce the old expert pipeline.
+The training CLI refuses to overwrite an existing checkpoint. This is not yet the V2
+curriculum or its new agent-specific CNN.
 
 Five spatial channels describe obstacles, source, destination, empty agents, and carrying
 agents. Four global features describe inventory, stack progress, block count, and time
@@ -125,14 +150,15 @@ python -m src.planner.main --planner cnn-puct \
 ```
 
 Add `--animate` to show the executed trajectory. `--planner uct` and `--planner puct`
-run the heuristic-guided search baselines. Search controllers continue through waits
-and repeated configurations until completion or the episode timestep limit.
+run the search baselines with heuristic leaf values. Both honor the episode deadline;
+a terminal success has value 1, a nonterminal timeout has value 0, and backup applies
+the discount once per joint edge. Search controllers can wait or revisit configurations.
 
 CNN action masks come from full legal joint-action enumeration, preserving moves into
 simultaneously vacated cells. Products of the agents' policy probabilities form joint
 priors, which are normalized over legal joint moves. Exact simulator checks validate
 execution. A per-search prediction cache shares policy and value inference results.
-Checkpoints include encoding and action-order metadata and are replaced atomically.
+Checkpoints include encoding and action-order metadata and use atomic writes.
 
 ```bash
 python -m unittest tests.test_neural -v
@@ -140,8 +166,9 @@ python -m unittest tests.test_neural -v
 
 These tests include tiny-batch overfitting, checkpoint round trips, independent model
 copies, deadline handling, legal action masks, and training/inference CLI smoke runs.
-CNN tests skip when PyTorch is absent. Training uses demonstration supervision.
-Search-guided self-play training is the next milestone.
+CNN and self-play tests skip when PyTorch is absent. Legacy search-guided self-play
+is implemented in `src/planner/selfplay.py`; it is retained for reference, not yet
+the revised V2 training system.
 
 ## Current limits
 
@@ -155,14 +182,15 @@ completion for every solvable map or prevent every cooperative deadlock. Agents 
 occupy source and destination cells because those cells are service locations, not obstacles.
 
 Joint-action UCT and PUCT and a warm-started policy-value CNN run through the same simulator.
-Self-play training, learned world models, physical robot control, communication faults,
-and real-time sensing are future development stages.
+Legacy self-play is implemented, but robust curriculum learning and decentralized
+agreement are not. Learned world models, physical robot control, communication faults,
+and real-time sensing remain future development stages.
 
 ## Development direction
 
 The proposed path toward the decentralized Edge-AI objective is documented in
-[docs/ROADMAP.md](docs/ROADMAP.md). The next milestone is a fixed scenario benchmark and
-an obstacle-aware planning baseline, before introducing learned decisions or networking.
+[docs/ROADMAP.md](docs/ROADMAP.md). V2 stabilizes the simulator and replaces BFS with A* as the principal expert before
+introducing a new curriculum, model, training pipeline, and decentralized agreement.
 
 CI runs lint, formatting, unit and animation tests, and both demo entry points on
 Python 3.11 and 3.14.

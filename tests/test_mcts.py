@@ -6,6 +6,8 @@ from functools import partial
 from src.planner.actions import Action
 from src.planner.baselines import breadth_first_plan
 from src.planner.constraints import joint_action_legal
+from src.planner.coordinator import movement_cost
+from src.planner.evaluator import evaluate
 from src.planner.mcts import heuristic_value, plan_mcts, search_mcts
 from src.planner.simulator import run
 from src.planner.state import make_initial_state
@@ -74,6 +76,38 @@ class SearchTests(unittest.TestCase):
 
         self.assertAlmostEqual(drop.mean_value, 0.9)
         self.assertEqual(result.actions[1].kind, "DROP")
+
+    def test_deadline_terminal_values_and_movement_cost(self):
+        initial = tiny_state()
+        for mode in ("uct", "puct"):
+            with self.subTest(mode=mode):
+
+                def unexpected_leaf(state):
+                    self.fail(f"Leaf value must not evaluate deadline state {state}")
+
+                search = search_mcts(
+                    initial,
+                    mode=mode,
+                    simulations=128,
+                    episode_end=initial.timestep + 1,
+                    leaf_value=unexpected_leaf,
+                )
+                self.assertTrue(all(edge.mean_value == 0 for edge in search.statistics))
+                carrying = transition(initial, {1: Action("PICKUP"), 2: Action("WAIT")})
+                search = search_mcts(
+                    carrying,
+                    mode=mode,
+                    simulations=128,
+                    discount=0.9,
+                    episode_end=carrying.timestep + 1,
+                    leaf_value=unexpected_leaf,
+                )
+                self.assertEqual(search.actions[1].kind, "DROP")
+                self.assertAlmostEqual(max(x.mean_value for x in search.statistics), 0.9)
+                result = plan_mcts(initial, mode=mode, simulations=1)
+                self.assertEqual(
+                    result.score, evaluate(result.next_state, movement_cost(result.actions))
+                )
 
     def test_both_modes_complete_tiny_task(self):
         for mode in ("uct", "puct"):

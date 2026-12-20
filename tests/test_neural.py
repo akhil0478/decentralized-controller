@@ -228,6 +228,7 @@ class NeuralTests(unittest.TestCase):
                 check=True,
             )
             report = json.loads(training.stdout)
+            self.assertEqual(report["expert"], "astar")
             self.assertEqual(report["split_scenarios"], [2, 1, 1])
             self.assertEqual(report["planning"]["cnn_puct"]["scenarios"], 1)
             inference = subprocess.run(
@@ -255,6 +256,40 @@ class NeuralTests(unittest.TestCase):
             )
             self.assertIn(inference.returncode, (0, 1), inference.stderr)
             self.assertEqual(json.loads(inference.stdout)["executed_steps"], 1)
+            original = Path(checkpoint).read_bytes()
+            refused = subprocess.run(
+                [sys.executable, "-m", "src.planner.training", "--checkpoint", checkpoint],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(refused.returncode, 2)
+            self.assertIn("refusing to overwrite", refused.stderr)
+            self.assertEqual(Path(checkpoint).read_bytes(), original)
+
+    def test_malformed_checkpoint_fails_cleanly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "broken.pt"
+            path.touch()
+            with self.assertRaises(ValueError):
+                load_checkpoint(path)
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "src.planner.main",
+                    "--planner",
+                    "cnn-puct",
+                    "--checkpoint",
+                    str(path),
+                    "--json",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 2)
+            self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":

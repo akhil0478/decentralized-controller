@@ -15,8 +15,8 @@ from torch import Tensor
 from torch.nn import functional as F
 
 from .actions import Action
-from .baselines import BFSBudgetExceeded, breadth_first_plan
-from .mcts import heuristic_value, plan_mcts
+from .baselines import AStarBudgetExceeded, BFSBudgetExceeded, astar_plan, breadth_first_plan
+from .mcts import plan_mcts
 from .neural import (
     ACTION_INDEX,
     NeuralPlanner,
@@ -64,6 +64,7 @@ def generate_demonstrations(
     agents: int = 2,
     horizon: int = 16,
     max_states: int = 5000,
+    expert: str = "astar",
 ) -> list[Demonstration]:
     """Collect short exact demonstrations, using each service/obstacle layout once."""
     if type(count) is not int or count < 1:
@@ -76,6 +77,9 @@ def generate_demonstrations(
         raise ValueError("horizon must be a positive integer")
     if type(max_states) is not int or max_states < 1:
         raise ValueError("max_states must be a positive integer")
+    if expert not in {"astar", "bfs"}:
+        raise ValueError("expert must be astar or bfs")
+    solver = astar_plan if expert == "astar" else breadth_first_plan
     rng = random.Random(seed)
     cells = [(x, y) for y in range(1, grid_size + 1) for x in range(1, grid_size + 1)]
     layouts = set()
@@ -99,8 +103,8 @@ def generate_demonstrations(
             block_count=1,
         )
         try:
-            path = breadth_first_plan(state, max_states=max_states)
-        except BFSBudgetExceeded:
+            path = solver(state, max_states=max_states)
+        except (AStarBudgetExceeded, BFSBudgetExceeded):
             continue
         if path is not None and len(path) <= horizon:
             demonstrations.append(Demonstration(state, path))
@@ -256,16 +260,13 @@ def evaluate_planning(
         for demonstration in demonstrations:
             episode_end = demonstration.initial_state.timestep + horizon
 
-            def bounded_value(state):
-                return heuristic_value(state) if state.timestep < episode_end else 0.0
-
             def heuristic_planner(state):
                 return plan_mcts(
                     state,
                     mode="puct",
                     simulations=simulations,
-                    max_depth=min(16, episode_end - state.timestep),
-                    leaf_value=bounded_value,
+                    max_depth=16,
+                    episode_end=episode_end,
                 )
 
             planner = (
@@ -296,7 +297,7 @@ def evaluate_planning(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Warm-start the shared CNN from tiny exact plans.")
     parser.add_argument(
-        "--checkpoint", type=Path, default=Path("outputs/milestone3/policy_value.pt")
+        "--checkpoint", type=Path, default=Path("outputs/v2/legacy-architecture-astar.pt")
     )
     parser.add_argument("--epochs", type=int, default=200)
     parser.add_argument("--train-scenarios", type=int, default=32)
@@ -304,11 +305,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--test-scenarios", type=int, default=8)
     parser.add_argument("--grid-size", type=int, default=3)
     parser.add_argument("--agents", type=int, default=2)
+    parser.add_argument("--expert", choices=("astar", "bfs"), default="astar")
     parser.add_argument("--horizon", type=int, default=16)
     parser.add_argument("--eval-simulations", type=int, default=64)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--threads", type=int, default=1)
     args = parser.parse_args(argv)
+    if args.checkpoint.exists():
+        parser.error("Use a fresh checkpoint path; refusing to overwrite an existing model")
     counts = (args.train_scenarios, args.validation_scenarios, args.test_scenarios)
     if any(count < 1 for count in counts) or args.threads < 1 or args.eval_simulations < 1:
         parser.error("Scenario counts, threads, and evaluation simulations must be positive")
@@ -322,6 +326,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             grid_size=args.grid_size,
             agents=args.agents,
             horizon=args.horizon,
+            expert=args.expert,
         )
         first, second = counts[0], counts[0] + counts[1]
         train, validation, test = (
@@ -349,6 +354,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         report = {
             "seed": args.seed,
             "epochs": args.epochs,
+            "expert": args.expert,
             "selected_epoch": selected_epoch,
             "grid_size": args.grid_size,
             "agents": args.agents,

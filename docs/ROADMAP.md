@@ -1,4 +1,37 @@
-# Proposed path to decentralized AMR coordination
+# Planner development roadmap
+
+## V2: curriculum-based expert learning
+
+Development follows the revised curriculum/expert specification. Preserve V1
+checkpoints, reports and reproducible references. Work on an independent branch
+(`research/curriculum-expert-v2`) before reviewing any merge into main.
+
+1. **Stabilize the simulator and baselines.** Enforce authoritative legal transitions
+   independently of planner proposals; retain all seven actions, optional pickups,
+   simultaneous unit time costs, terminal/deadline values and the 0.99 default
+   discount. Verify optional dependencies and deterministic regression cases.
+2. **Optimal A* expert.** Implemented early at the user's request, using static
+   obstacle-aware distance fields and admissible makespan lower bounds, preserving
+   BFS as an independent reference. The fixed benchmark and exhaustive 2×2 oracle
+   verification are documented in [V2_BASELINE.md](V2_BASELINE.md). Further,
+   broader validation and scalability measurements should precede large data runs.
+3. **Curriculum and expert dataset.** Enumerate valid small worlds, solve with A*,
+   keep solvability and budget status distinct, extract legal optimal demonstrations,
+   and separate training, validation and test scenarios. Gradually expand grid size,
+   agent count, and task difficulty as specified.
+4. **Agent-specific model.** Introduce the revised nine-channel representation and
+   shared CNN in a separate, versioned checkpoint format.
+5. **Masked expert supervision.** Set illegal logits to negative infinity before
+   softmax, leaving legal logits unchanged; learn policy and value under the new
+   expert dataset and evaluate held-out tasks.
+Later milestones follow the detailed V2 specification for search-guided learning,
+evaluation and decentralized cooperation; this page summarizes only the first five.
+
+Milestones 3 onward are future work: the retained five-channel model, training and
+self-play modules are V1 references, not implementations of the V2 curriculum.
+
+## Original V1 roadmap (historical context)
+
 
 The current implementation provides a deterministic transition model, safety checks,
 an interchangeable evaluator, and replayable simulation traces. The remaining work

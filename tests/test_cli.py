@@ -11,6 +11,30 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class CLITests(unittest.TestCase):
+    def test_astar_cli_and_budget_exhaustion(self):
+        cmd = [
+            sys.executable,
+            "-m",
+            "src.planner.main",
+            "--planner",
+            "astar",
+            "--grid-size",
+            "3",
+            "--blocks",
+            "1",
+            "--max-steps",
+            "16",
+            "--json",
+        ]
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=True)
+        self.assertTrue(json.loads(result.stdout)["success"])
+        exhausted = subprocess.run(
+            [*cmd, "--max-states", "1"], cwd=ROOT, capture_output=True, text=True
+        )
+        self.assertEqual(exhausted.returncode, 1)
+        self.assertEqual(json.loads(exhausted.stdout)["termination_reason"], "budget_exceeded")
+        self.assertEqual(json.loads(exhausted.stdout)["executed_steps"], 0)
+
     def test_module_runs_default_scenario(self):
         result = subprocess.run(
             [sys.executable, "-m", "src.planner.main", "--json"],

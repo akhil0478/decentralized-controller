@@ -6,9 +6,13 @@ from collections.abc import Sequence
 from functools import partial
 from pathlib import Path
 
+from .baselines import AStarBudgetExceeded, BFSBudgetExceeded, astar_plan, breadth_first_plan
 from .constants import BLOCK_COUNT, GRID_SIZE
+from .coordinator import CoordinationResult, movement_cost
+from .evaluator import evaluate
 from .simulator import SimulationResult, run
 from .state import make_initial_state
+from .transition import transition
 from .visualize import animate, ascii_world
 
 
@@ -18,11 +22,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--grid-size", type=int, default=GRID_SIZE)
     parser.add_argument("--blocks", type=int, default=BLOCK_COUNT)
     parser.add_argument(
-        "--planner", choices=("greedy", "uct", "puct", "cnn-puct"), default="greedy"
+        "--planner", choices=("greedy", "astar", "bfs", "uct", "puct", "cnn-puct"), default="greedy"
     )
     parser.add_argument("--checkpoint", type=Path, help="Trained checkpoint for cnn-puct.")
     parser.add_argument("--simulations", type=int, default=128)
     parser.add_argument("--search-depth", type=int, default=16)
+    parser.add_argument("--max-states", type=int, default=10_000, help="Exact-search state budget.")
     parser.add_argument("--torch-threads", type=int, default=1)
     output = parser.add_mutually_exclusive_group()
     output.add_argument("--quiet", action="store_true", help="Print only the summary.")
@@ -31,8 +36,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--animate", action="store_true", help="Show the executed trajectory with Matplotlib."
     )
     args = parser.parse_args(argv)
-    if min(args.simulations, args.search_depth, args.torch_threads) < 1:
-        parser.error("simulations, search-depth, and torch-threads must be positive")
+    if min(args.simulations, args.search_depth, args.torch_threads, args.max_states) < 1:
+        parser.error("simulations, search-depth, torch-threads, and max-states must be positive")
+    if args.max_steps < 0:
+        parser.error("max_steps must be a nonnegative integer")
     if args.planner == "cnn-puct" and args.checkpoint is None:
         parser.error("cnn-puct requires --checkpoint")
     if args.checkpoint is not None and args.planner != "cnn-puct":
@@ -40,7 +47,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         state = make_initial_state(grid_size=args.grid_size, block_count=args.blocks)
         planner = None
-        if args.planner in {"uct", "puct"}:
+        if args.planner in {"astar", "bfs"}:
+            result = _run_exact(state, args.planner, args.max_steps, args.max_states)
+        elif args.planner in {"uct", "puct"}:
             from .mcts import plan_mcts
 
             planner = partial(
@@ -48,6 +57,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 mode=args.planner,
                 simulations=args.simulations,
                 max_depth=args.search_depth,
+                episode_end=state.timestep + args.max_steps,
             )
         elif args.planner == "cnn-puct":
             import torch
@@ -63,9 +73,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 max_depth=args.search_depth,
                 discount=checkpoint["discount"],
             )
-        result = run(
-            state, max_steps=args.max_steps, planner=planner, stop_on_stall_or_cycle=planner is None
-        )
+        if args.planner not in {"astar", "bfs"}:
+            result = run(
+                state,
+                max_steps=args.max_steps,
+                planner=planner,
+                stop_on_stall_or_cycle=planner is None,
+            )
     except ModuleNotFoundError as exc:
         if exc.name == "torch":
             parser.error(
@@ -108,6 +122,36 @@ def main(argv: Sequence[str] | None = None) -> int:
     return 0 if result.success else 1
 
 
+def _run_exact(state, mode: str, max_steps: int, max_states: int) -> SimulationResult:
+    if state.goal_reached or max_steps == 0:
+        return run(state, max_steps=max_steps)
+    solver = astar_plan if mode == "astar" else breadth_first_plan
+    try:
+        plan = solver(state, max_states=max_states)
+    except (AStarBudgetExceeded, BFSBudgetExceeded):
+        return SimulationResult((), state, False, "budget_exceeded")
+    if plan is None:
+        return SimulationResult((), state, False, "proven_unsolvable")
+
+    steps = iter(plan)
+
+    def planner(current):
+        actions = next(steps)
+        predicted = transition(current, actions)
+        return CoordinationResult(
+            actions=actions,
+            decisions=(),
+            priority=tuple(sorted(actions)),
+            next_state=predicted,
+            score=evaluate(predicted, movement_cost(actions)),
+            accepted=True,
+            rejection_reason=None,
+            communication_events=(f"Exact plan mode={mode}",),
+        )
+
+    return run(state, max_steps=max_steps, planner=planner, stop_on_stall_or_cycle=False)
+
+
 def _print_steps(result: SimulationResult) -> None:
     print()
 
@@ -115,8 +159,8 @@ def _print_steps(result: SimulationResult) -> None:
         print(f"--- timestep {step.timestep} ---")
         print(ascii_world(step.before))
         print(f"Priority: {list(step.result.priority)}")
-        for decision in step.result.decisions:
-            print(f"A{decision.agent_id}: {decision.chosen}")
+        for agent_id, action in sorted(step.result.actions.items()):
+            print(f"A{agent_id}: {action.kind}")
         print(f"Score: {step.result.score.as_tuple()} | accepted={step.result.accepted}")
         for event in step.result.communication_events:
             print(event)

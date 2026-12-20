@@ -32,7 +32,7 @@ class CoordinationResult:
     communication_events: tuple[str, ...]
 
 
-def _movement_cost(actions: dict[int, Action]) -> int:
+def movement_cost(actions: dict[int, Action]) -> int:
     return sum(1 for action in actions.values() if action.kind in {"UP", "DOWN", "LEFT", "RIGHT"})
 
 
@@ -63,7 +63,7 @@ def coordinate_once(state: WorldState, evaluator: Evaluator = evaluate) -> Coord
                 continue
             candidate_state = transition(state, provisional)
 
-            score = evaluator(candidate_state, _movement_cost(hypothetical))
+            score = evaluator(candidate_state, movement_cost(hypothetical))
             scored.append((action, score))
 
         if not scored:
@@ -94,7 +94,7 @@ def coordinate_once(state: WorldState, evaluator: Evaluator = evaluate) -> Coord
         communications.append(f"DECISION_BROADCAST agent={agent_id} action={chosen.kind}")
 
     next_state = transition(state, committed)
-    score = evaluator(next_state, _movement_cost(committed))
+    score = evaluator(next_state, movement_cost(committed))
     accepted = score.as_tuple() >= evaluator(state, 0).as_tuple() or next_state.goal_reached
     reason = None if accepted else "Global score decreased"
     communications.append(f"VERIFIER score={score.as_tuple()} accepted={accepted}")

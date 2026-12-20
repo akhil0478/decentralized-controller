@@ -1,46 +1,17 @@
 from __future__ import annotations
 
-from collections import deque
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from functools import lru_cache
 from math import inf, isfinite, log, sqrt
 from time import perf_counter
 
 from .actions import Action
-from .coordinator import CoordinationResult
+from .coordinator import CoordinationResult, movement_cost
+from .distance_fields import distance_fields
 from .evaluator import evaluate
 from .search import legal_joint_actions
-from .state import BlockStatus, Position, WorldState
+from .state import BlockStatus, WorldState
 from .transition import transition
-
-
-@lru_cache(maxsize=128)
-def _service_distances(
-    grid_size: int, obstacles: frozenset[Position], target: Position
-) -> dict[Position, int]:
-    """Shortest static distances to any cell adjacent to a service location."""
-    distances = {}
-    queue = deque()
-    for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
-        cell = (target[0] + dx, target[1] + dy)
-        if all(1 <= coordinate <= grid_size for coordinate in cell) and cell not in obstacles:
-            distances[cell] = 0
-            queue.append(cell)
-
-    while queue:
-        x, y = queue.popleft()
-        for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0)):
-            cell = (x + dx, y + dy)
-            if (
-                all(1 <= coordinate <= grid_size for coordinate in cell)
-                and cell not in obstacles
-                and cell not in distances
-            ):
-                distances[cell] = distances[(x, y)] + 1
-                queue.append(cell)
-
-    return distances
 
 
 def heuristic_value(state: WorldState) -> float:
@@ -48,8 +19,7 @@ def heuristic_value(state: WorldState) -> float:
     if state.goal_reached:
         return 1.0
 
-    source_distances = _service_distances(state.grid_size, state.obstacles, state.source)
-    destination_distances = _service_distances(state.grid_size, state.obstacles, state.destination)
+    source_distances, destination_distances, transfer_distance = distance_fields(state)
 
     credit = float(state.stack_height)
     for agent in state.agents:
@@ -62,14 +32,6 @@ def heuristic_value(state: WorldState) -> float:
             source_distances.get(agent.position, inf)
             for agent in state.agents
             if not agent.has_block
-        ),
-        default=inf,
-    )
-    transfer_distance = min(
-        (
-            destination_distances.get(cell, inf)
-            for cell, distance in source_distances.items()
-            if distance == 0
         ),
         default=inf,
     )
@@ -155,6 +117,7 @@ def search_mcts(
     policy_prior: Callable[[WorldState, list[dict[int, Action]]], Sequence[float]] | None = None,
     on_progress: Callable[[MCTSProgress], None] | None = None,
     report_every: int = 128,
+    episode_end: int | None = None,
 ) -> SearchResult:
     for name, value in (
         ("simulations", simulations),
@@ -172,6 +135,10 @@ def search_mcts(
         raise ValueError("discount must be in (0, 1]")
     if state.goal_reached:
         raise ValueError("Search requires an unfinished task")
+    if episode_end is not None:
+        if type(episode_end) is not int or episode_end <= state.timestep:
+            raise ValueError("episode_end must be an integer after the current timestep")
+        max_depth = min(max_depth, episode_end - state.timestep)
 
     def selection_score(node: Node, edge: Edge) -> float:
         if mode == "uct":
@@ -226,7 +193,12 @@ def search_mcts(
 
             node = edge.child
 
-        value = 1.0 if node.state.goal_reached else float(leaf_value(node.state))
+        if node.state.goal_reached:
+            value = 1.0
+        elif episode_end is not None and node.state.timestep >= episode_end:
+            value = 0.0
+        else:
+            value = float(leaf_value(node.state))
         if not isfinite(value) or not 0 <= value <= 1:
             raise ValueError("Leaf values must be finite and in [0, 1]")
 
@@ -283,6 +255,7 @@ def plan_mcts(
     policy_prior: Callable[[WorldState, list[dict[int, Action]]], Sequence[float]] | None = None,
     on_progress: Callable[[MCTSProgress], None] | None = None,
     report_every: int = 128,
+    episode_end: int | None = None,
 ) -> CoordinationResult:
     search = search_mcts(
         state,
@@ -294,6 +267,7 @@ def plan_mcts(
         policy_prior=policy_prior,
         on_progress=on_progress,
         report_every=report_every,
+        episode_end=episode_end,
     )
     next_state = transition(state, search.actions)
 
@@ -302,7 +276,7 @@ def plan_mcts(
         decisions=(),
         priority=tuple(sorted(search.actions)),
         next_state=next_state,
-        score=evaluate(next_state),
+        score=evaluate(next_state, movement_cost(search.actions)),
         accepted=True,
         rejection_reason=None,
         communication_events=(f"MCTS mode={mode} simulations={search.root_visits}",),

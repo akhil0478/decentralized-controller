@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import unittest
 
-from src.planner.baselines import BFSBudgetExceeded, breadth_first_plan
+from src.planner.baselines import (
+    BFSBudgetExceeded,
+    astar_plan,
+    astar_plan_visualized,
+    breadth_first_plan,
+)
 from src.planner.mcts import search_mcts
 from src.planner.search_visualize import MCTSProgressChart, plot_deliveries
 from src.planner.simulator import run
@@ -10,6 +15,20 @@ from src.planner.state import make_initial_state
 
 
 class ProgressTests(unittest.TestCase):
+    def test_astar_visualization_preserves_exact_result(self):
+        try:
+            import matplotlib
+        except ImportError:
+            self.skipTest("Install requirements.txt to test Matplotlib rendering")
+        matplotlib.use("Agg", force=True)
+        import matplotlib.pyplot as plt
+
+        self.addCleanup(plt.close, "all")
+        state = make_initial_state(agent_positions=((1, 1),), grid_size=3, block_count=1)
+        self.assertEqual(astar_plan_visualized(state, hold=False), astar_plan(state))
+        plt.gcf().canvas.draw()
+        self.assertEqual(len(plt.gcf().axes), 2)
+
     def test_bfs_reports_budget_limit_before_raising(self):
         state = make_initial_state(agent_positions=((1, 1),), grid_size=3)
         samples = []

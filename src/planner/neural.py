@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import pickle
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -144,7 +145,10 @@ def save_checkpoint(
 
 
 def load_checkpoint(path: str | Path) -> tuple[PolicyValueCNN, dict]:
-    payload = torch.load(path, map_location="cpu", weights_only=True)
+    try:
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+    except (EOFError, pickle.UnpicklingError, RuntimeError, ValueError) as exc:
+        raise ValueError(f"Cannot decode checkpoint {path}: {exc}") from exc
     expected = {
         "encoding_version": 1,
         "actions": list(ACTION_KINDS),
@@ -157,10 +161,19 @@ def load_checkpoint(path: str | Path) -> tuple[PolicyValueCNN, dict]:
     ):
         raise ValueError("Checkpoint action order or state encoding is incompatible")
     discount = payload.get("discount", 0.0)
-    if not isfinite(discount) or not 0 < discount <= 1:
+    if type(discount) not in (int, float) or not isfinite(discount) or not 0 < discount <= 1:
         raise ValueError("Checkpoint has an invalid discount")
-    model = PolicyValueCNN(payload["channels"])
-    model.load_state_dict(payload["state_dict"])
+    channels = payload.get("channels")
+    tensors = payload.get("state_dict")
+    if type(channels) is not int or channels < 1 or not isinstance(tensors, dict):
+        raise ValueError("Checkpoint has invalid model metadata")
+    model = PolicyValueCNN(channels)
+    try:
+        model.load_state_dict(tensors)
+    except (RuntimeError, TypeError, ValueError) as exc:
+        raise ValueError(f"Checkpoint parameters are incompatible: {exc}") from exc
+    if not all(torch.isfinite(parameter).all() for parameter in model.parameters()):
+        raise ValueError("Checkpoint contains nonfinite parameters")
     model.eval()
     return model, payload
 
@@ -249,4 +262,5 @@ class NeuralPlanner:
             policy_prior=evaluator.priors,
             on_progress=self.on_progress,
             report_every=self.report_every,
+            episode_end=self.episode_end,
         )

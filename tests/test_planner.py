@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 from src.planner.actions import Action
 from src.planner.constraints import joint_action_legal
@@ -147,6 +148,37 @@ def wait_planner(state):
 
 
 class PlannerInterfaceTests(unittest.TestCase):
+    def test_custom_planner_cannot_fabricate_a_successor(self):
+        initial = make_initial_state(grid_size=3, block_count=1)
+
+        def forged(state):
+            return replace(wait_planner(state), next_state=make_initial_state(block_count=0))
+
+        result = run(initial, planner=forged, max_steps=1)
+        self.assertFalse(result.success)
+        self.assertEqual(result.final_state, initial)
+        self.assertEqual(result.states, (initial,))
+        self.assertEqual(result.termination_reason, "rejected")
+        self.assertIn("authoritative transition", result.steps[0].result.rejection_reason)
+
+    def test_custom_planner_cannot_execute_an_illegal_joint_action(self):
+        initial = make_initial_state(agent_positions=((1, 1), (2, 1)), grid_size=3, block_count=1)
+        for actions in (
+            {1: Action("RIGHT"), 2: Action("WAIT")},
+            {1: Action("RIGHT"), 2: Action("LEFT")},
+            {1: Action("UP"), 2: Action("WAIT")},
+            {1: Action("WAIT")},
+            {1: Action("DROP"), 2: Action("WAIT")},
+            {1: "WAIT", 2: Action("WAIT")},
+        ):
+            with self.subTest(actions=actions):
+                result = run(
+                    initial, planner=lambda state: replace(wait_planner(state), actions=actions)
+                )
+                self.assertEqual(result.termination_reason, "rejected")
+                self.assertEqual(result.states, (initial,))
+                self.assertFalse(result.steps[0].result.accepted)
+
     def test_custom_planner_is_used(self):
         state = make_initial_state()
 
