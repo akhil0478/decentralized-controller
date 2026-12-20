@@ -26,11 +26,15 @@ checkpoints, reports and reproducible references. Work on an independent branch
    [V2_NEURAL_ARCHITECTURE.md](V2_NEURAL_ARCHITECTURE.md). No training yet.
 5. **Masked expert supervision.** Set illegal logits to negative infinity before
    softmax, leaving legal logits unchanged; learn policy and value under the new
-   expert dataset and evaluate held-out tasks.
+   expert dataset, compare expert target modes, evaluate held-out tasks, and
+   enforce strict curriculum and retention gates. See
+   [V2_SUPERVISED_TRAINING.md](V2_SUPERVISED_TRAINING.md). Implementation and
+   the first measured run are complete; C1/C2 passed, but C3 failed independent
+   mastery (800/880 optimal), so C4 and Milestone 6 remain blocked.
 Later milestones follow the detailed V2 specification for search-guided learning,
 evaluation and decentralized cooperation; this page summarizes only the first five.
 
-Milestones 5 onward are future work: the retained five-channel model, training and
+Milestones 6 onward are future work: the retained five-channel model, training and
 self-play modules are V1 references, not implementations of the V2 curriculum.
 
 ## Original V1 roadmap (historical context)

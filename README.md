@@ -77,7 +77,8 @@ horizon conventions, splits, and measured results.
 The new model is separate from the V1 CNN. It uses nine spatial channels, seven
 normalized scalar inputs, shared convolutional weights, seven raw action logits
 per agent and an ego-independent team-value head. It accepts different grid sizes
-and fleet sizes without architecture changes. No new model has been trained yet.
+and fleet sizes without architecture changes. The Milestone 4 checkpoint is untrained;
+Milestone 5 below trains a separate model.
 
 ```bash
 python -m unittest tests.test_neural_v2 -v
@@ -86,6 +87,27 @@ python scripts/verify_neural_v2.py --dataset outputs/v2/curriculum-m3-seed19
 
 See [V2 neural architecture](docs/V2_NEURAL_ARCHITECTURE.md) for shapes,
 normalizers, checkpoint compatibility and the full dataset audit.
+
+## V2 masked expert supervision (Milestone 5)
+
+Train the same CNN directly on exact demonstrations, without MCTS or self-play.
+Illegal action logits are replaced with negative infinity before softmax; legal
+logits are not changed. The trainer supports selected hard labels, uniform
+optimal-action marginals, and a complete legal joint-action objective.
+
+```bash
+python -m unittest tests.test_imitation_v2 -v
+python -m src.planner.training_v2 \
+  --dataset outputs/v2/curriculum-m3-seed19 \
+  --output outputs/v2/m5-repeat --levels C1 C2 C3 C4 \
+  --epochs 80 --batch-size 128 --eval-every 10 --compare
+```
+
+Use a fresh output directory. A level must pass the independent masked-argmax
+mastery gate (100% completion and at least 95% exact-optimal completion at
+horizon 16) along with retention of previous levels; failures stop advancement.
+See [V2 supervised training](docs/V2_SUPERVISED_TRAINING.md) for objectives,
+the corrected layout-group split, checkpoint selection and measured results.
 
 ## Scenarios and results
 
