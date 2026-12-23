@@ -32,9 +32,10 @@ from .imitation_v2 import (
 )
 from .neural_v2 import (
     ACTION_INDEX,
+    FEATURE_SCALES,
+    FEATURES,
     AgentPolicyValueCNN,
     collate_states,
-    encode_state,
     save_checkpoint,
 )
 from .transition import transition
@@ -298,26 +299,51 @@ def balanced_diagnostic_metrics(model, examples, batch_size=256, seed=19):
     return result
 
 
+def rollout_batch(examples, remaining):
+    """Reuse static encoded inputs; only the normalized time feature changes."""
+    batch = collate_states([e.encoded for e in examples])
+    time_index = FEATURES.index("remaining_steps")
+    batch.features[:, time_index] = remaining / FEATURE_SCALES[time_index]
+    batch.remaining_steps.fill_(remaining)
+    return batch
+
+
 def mastery_metrics(
-    model, examples: Sequence[ExpertExample], decoder="independent", batch_size=256
+    model,
+    examples: Sequence[ExpertExample],
+    decoder="independent",
+    batch_size=256,
+    *,
+    horizon=HORIZON,
+    equivalence_key=None,
 ):
-    """Run from every known-solvable unfinished state at fixed H=16, not a teacher rollout.
+    """Run from every known-solvable unfinished state at a fixed horizon, not a teacher rollout.
 
     Deduplicate neural inference per configuration and remaining budget; each
     selected legal transition still goes through the authoritative transition.
+    An optional externally certified transition-equivalence key allows identical
+    rollouts to be computed once and counted with physical-state multiplicity.
     """
+    if type(horizon) is not int or horizon <= 0:
+        raise ValueError("Rollout horizon must be a positive integer")
     by_key = {}
     roots = {}
+    weights = Counter()
+    physical_roots = set()
     terminal = set()
+    identity = equivalence_key or configuration_key
     for e in examples:
-        key = configuration_key(e.state)
+        key = identity(e.state)
         by_key.setdefault(key, e)
-        if e.encoded.remaining_steps != HORIZON or e.status != "SOLVED_OPTIMAL":
+        if e.encoded.remaining_steps != horizon or e.status != "SOLVED_OPTIMAL":
             continue
+        physical = configuration_key(e.state) if equivalence_key else key
         if e.state.goal_reached:
-            terminal.add(key)
-        elif e.distance <= HORIZON:
-            roots[key] = e
+            terminal.add(physical)
+        elif e.distance <= horizon and physical not in physical_roots:
+            physical_roots.add(physical)
+            roots.setdefault(key, e)
+            weights[key] += 1
     active = {root: root for root in roots}
     completed = {}
     failures = {}
@@ -326,7 +352,7 @@ def mastery_metrics(
     attempted = invalid = 0
     model.eval()
     with torch.inference_mode():
-        for step in range(HORIZON):
+        for step in range(horizon):
             if not active:
                 break
             # Group unique states to avoid evaluating identical continuations repeatedly.
@@ -339,7 +365,7 @@ def mastery_metrics(
                 for start in range(0, len(keys), batch_size):
                     subset = keys[start : start + batch_size]
                     chunk = [by_key[key] for key in subset]
-                    enc = collate_states([encode_state(e.state, HORIZON - step) for e in chunk])
+                    enc = rollout_batch(chunk, horizon - step)
                     mask = torch.stack([e.legal.mask for e in chunk])
                     lp = masked_log_probabilities(model(enc).policy_logits, mask)
                     if decoder == "independent":
@@ -362,17 +388,18 @@ def mastery_metrics(
                             rejected[key] = reason
                         else:
                             successor = transition(e.state, action_dict(e.legal.ids, decision))
-                            child = configuration_key(successor)
+                            child = identity(successor)
                             choices[key] = (decision, child, successor.goal_reached)
             next_active = {}
             for root, key in active.items():
                 decision, child, goal = choices[key]
-                attempted += 1
+                weight = weights[root]
+                attempted += weight
                 if step == 0:
-                    first_optimal += int(decision in roots[root].optimal)
+                    first_optimal += weight * int(decision in roots[root].optimal)
                 if child is None:
-                    invalid += 1
-                    illegal_reasons[rejected[key]] += 1
+                    invalid += weight
+                    illegal_reasons[rejected[key]] += weight
                     failures[root] = "illegal_independent_joint"
                 elif goal:
                     completed[root] = step + 1
@@ -382,31 +409,43 @@ def mastery_metrics(
                     next_active[root] = child
             active = next_active
         failures.update({root: "deadline" for root in active})
-    optimal_count = sum(steps == roots[root].distance for root, steps in completed.items())
-    excess = [steps - roots[root].distance for root, steps in completed.items()]
-    if any(x < 0 for x in excess):
+    root_count = sum(weights.values())
+    completed_count = sum(weights[root] for root in completed)
+    optimal_count = sum(
+        weights[root] for root, steps in completed.items() if steps == roots[root].distance
+    )
+    excess = {root: steps - roots[root].distance for root, steps in completed.items()}
+    if any(x < 0 for x in excess.values()):
         raise AssertionError("Policy beat exact optimal expert")
+    failure_counts = Counter()
+    for root, reason in failures.items():
+        failure_counts[reason] += weights[root]
     return {
         "decoder": decoder,
-        "horizon": HORIZON,
-        "solvable_nonterminal_states": len(roots),
+        "horizon": horizon,
+        "solvable_nonterminal_states": root_count,
         "already_terminal_states": len(terminal),
-        "completed": len(completed),
+        "completed": completed_count,
         "optimal_completions": optimal_count,
-        "success_rate": rate(len(completed), len(roots)),
-        "optimal_completion_rate": rate(optimal_count, len(roots)),
-        "first_optimal_rate": rate(first_optimal, len(roots)),
-        "mean_successful_steps": rate(sum(completed.values()), len(completed)),
-        "mean_excess_successful_steps": rate(sum(excess), len(excess)),
+        "success_rate": rate(completed_count, root_count),
+        "optimal_completion_rate": rate(optimal_count, root_count),
+        "first_optimal_rate": rate(first_optimal, root_count),
+        "mean_successful_steps": rate(
+            sum(weights[r] * s for r, s in completed.items()), completed_count
+        ),
+        "mean_excess_successful_steps": rate(
+            sum(weights[r] * s for r, s in excess.items()), completed_count
+        ),
         "attempted_joint_actions": attempted,
         "illegal_joint_actions": invalid,
         "illegal_joint_reasons": dict(illegal_reasons),
-        "failures": dict(Counter(failures.values())),
+        "failures": dict(failure_counts),
         "failure_examples": [
             {
                 "state_id": roots[root].state_id,
                 "reason": reason,
                 "optimal_steps": roots[root].distance,
+                **({"equivalent_physical_states": weights[root]} if equivalence_key else {}),
             }
             for root, reason in list(failures.items())[:25]
         ],
@@ -432,12 +471,30 @@ def save_json(path, data):
 
 
 def train_one_epoch(
-    model, optimizer, prepared, level, batch_size, rng, replay_ratio, mode, lambda_value
+    model,
+    optimizer,
+    prepared,
+    level,
+    batch_size,
+    rng,
+    replay_ratio,
+    mode,
+    lambda_value,
+    *,
+    collect_gradients=False,
 ):
     model.train()
     schedule, count, replay = training_schedule(prepared, level, batch_size, rng, replay_ratio)
     ps = vs = 0.0
     np = nv = updates = 0
+    norms = Counter()
+    norm_counts = Counter()
+    parameters = tuple(model.parameters())
+    shared_count = len(tuple(model.convolutions.parameters())) if collect_gradients else 0
+
+    def norm_squared(grads):
+        return sum(float(g.detach().square().sum()) for g in grads if g is not None)
+
     for key, ix in schedule:
         batch = slice_batch(prepared[key], ix)
         opt = model(batch.encoded)
@@ -447,7 +504,29 @@ def train_one_epoch(
         if not torch.isfinite(loss):
             raise RuntimeError("Nonfinite supervised loss")
         optimizer.zero_grad(set_to_none=True)
+        if collect_gradients:
+            pg = torch.autograd.grad(p, parameters, retain_graph=True, allow_unused=True)
+            vg = torch.autograd.grad(
+                lambda_value * v, parameters, retain_graph=True, allow_unused=True
+            )
+            for name, grad in (("policy_gradient_norm", pg), ("weighted_value_gradient_norm", vg)):
+                norms[name] += norm_squared(grad) ** 0.5
+                norm_counts[name] += 1
+            p_shared, v_shared = pg[:shared_count], vg[:shared_count]
+            denominator = (norm_squared(p_shared) * norm_squared(v_shared)) ** 0.5
+            if denominator:
+                dot = sum(
+                    float((a.detach() * b.detach()).sum())
+                    for a, b in zip(p_shared, v_shared, strict=True)
+                    if a is not None and b is not None
+                )
+                norms["shared_gradient_cosine"] += dot / denominator
+                norm_counts["shared_gradient_cosine"] += 1
+            del pg, vg, p_shared, v_shared
         loss.backward()
+        if collect_gradients:
+            norms["total_gradient_norm"] += norm_squared(tuple(p.grad for p in parameters)) ** 0.5
+            norm_counts["total_gradient_norm"] += 1
         if any(p.grad is not None and not torch.isfinite(p.grad).all() for p in model.parameters()):
             raise RuntimeError("Nonfinite gradient")
         optimizer.step()
@@ -462,6 +541,22 @@ def train_one_epoch(
         "updates": updates,
         "current_examples": count,
         "replay_examples": replay,
+        **(
+            {
+                "gradient_diagnostics": {
+                    name: rate(norms[name], norm_counts[name])
+                    for name in (
+                        "policy_gradient_norm",
+                        "weighted_value_gradient_norm",
+                        "total_gradient_norm",
+                        "shared_gradient_cosine",
+                    )
+                },
+                "gradient_observation_counts": dict(norm_counts),
+            }
+            if collect_gradients
+            else {}
+        ),
     }
 
 

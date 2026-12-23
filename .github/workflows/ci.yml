@@ -37,5 +37,5 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: python -m pip install -r requirements-ml.txt --index-url https://download.pytorch.org/whl/cpu
-      - run: python -m unittest tests.test_neural tests.test_neural_v2 tests.test_imitation_v2 tests.test_selfplay -v
+      - run: python -m unittest tests.test_neural tests.test_neural_v2 tests.test_imitation_v2 tests.test_optimal_joint_v2 tests.test_experiment_c4 tests.test_experiment_c5 tests.test_experiment_c6 tests.test_selfplay -v
       - run: python scripts/verify_neural_v2.py

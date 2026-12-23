@@ -235,3 +235,8 @@ core-only discovery passed 117 tests with 39 optional-dependency skips.
 Ruff lint and formatting passed. The 105 files in the pre-existing outputs
 directory were checked against pre-training SHA-256 hashes; all were unchanged.
 
+
+## Follow-up
+
+The matched unconditional optimal joint probability objective experiment is documented
+in [V2_C3_OBJECTIVE.md](V2_C3_OBJECTIVE.md). The results above remain the original run.

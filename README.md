@@ -109,6 +109,44 @@ horizon 16) along with retention of previous levels; failures stop advancement.
 See [V2 supervised training](docs/V2_SUPERVISED_TRAINING.md) for objectives,
 the corrected layout-group split, checkpoint selection and measured results.
 
+### C3 objective correction experiment
+
+The standalone matched experiment compares the original soft targets with
+unconditional optimal joint probability (negative log of the total probability
+of all optimal full joint actions under independent sampling). Start both from
+the approved C2 checkpoint; see [C3 objective correction](docs/V2_C3_OBJECTIVE.md)
+for reproduction, mathematical details, diagnostics and measured results. No
+automatic C4 progression.
+
+### Exploratory C4 continuation
+
+C4 introduces two agents with two or three blocks in the exhaustive 2×2
+curriculum. The C3 recovered checkpoint is the warm start. This continuation
+requires an explicit override if C3 has not passed mastery; it does not
+weaken the gate or automatically progress to C5. See
+[C4 pilot](docs/V2_C4_PILOT.md) for protocol and results. The eight-epoch pilot
+completed with 93.98% independent success and 93.58% optimal completion over
+18,848 solvable nonterminal C4 states. C1/C2 retained mastery, but C3 and C4
+did not pass the strict gate.
+
+### Exploratory C5 continuation
+
+C5 introduces one agent, one to three blocks, and up to two obstacles on 3×3
+layouts. An independent, checksum-verified expansion of the original pilot
+provides complete optimal-action sets on selected layout groups. The C5
+trainer explicitly continues from the C4 checkpoint, first on open layouts,
+then mixed obstacles with C1–C4 replay. See
+[C5 pilot](docs/V2_C5_PILOT.md) for the dataset, protocol, and results.
+
+### Exploratory C6 continuation
+
+C6 introduces two cooperating agents, one to three blocks, and up to three
+obstacles on 3×3 layouts. Its independent dataset expands the C6 pilot to
+23 oriented layouts, with closed exact physical graphs and verified
+block-identity equivalence classes. Train one representative per class/time
+and retain weighted physical-state rollout accounting. See
+[C6 pilot](docs/V2_C6_PILOT.md) for protocol, reproduction, and results.
+
 ## Scenarios and results
 
 ```bash

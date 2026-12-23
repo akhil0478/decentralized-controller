@@ -30,7 +30,26 @@ checkpoints, reports and reproducible references. Work on an independent branch
    enforce strict curriculum and retention gates. See
    [V2_SUPERVISED_TRAINING.md](V2_SUPERVISED_TRAINING.md). Implementation and
    the first measured run are complete; C1/C2 passed, but C3 failed independent
-   mastery (800/880 optimal), so C4 and Milestone 6 remain blocked.
+   mastery (800/880 optimal). A matched unconditional optimal-joint objective
+   experiment improved that result to 874/880 optimal; exploratory
+   intermediate checkpoint recovery reached 878/880 successful and 876/880
+   optimal, still below the 100% completion gate. See
+   [V2_C3_OBJECTIVE.md](V2_C3_OBJECTIVE.md). At the user's request, an explicit
+   exploratory continuation trained C4 from the recovered checkpoint. The
+   selected epoch achieved 17,714/18,848 successful and 17,638/18,848 optimal
+   independent C4 rollouts; C1/C2 retained mastery, but C3 regressed and the
+   reserved C4 test performance declined. Legal-joint decoding completed
+   every C4 rollout as a coordination diagnostic. See
+   [V2_C4_PILOT.md](V2_C4_PILOT.md). The strict mastery gate still fails.
+   At the user's further request, C5 is an explicit exploratory continuation
+   on 3×3 single-agent tasks, using a new exact expansion of 73 oriented
+   layouts. It reached 18,943/19,890 successful and 18,534/19,890 optimal
+   independent rollouts without passing mastery. See
+   [V2_C5_PILOT.md](V2_C5_PILOT.md). At the user's request, C6 is a further
+   explicit exploratory continuation with two agents on selected 3×3 layouts.
+   Its exact expansion checks 90,706 physical states and 28,272 distinct
+   observation classes. See [V2_C6_PILOT.md](V2_C6_PILOT.md). C7 and
+   Milestone 6 are not automatically authorized.
 Later milestones follow the detailed V2 specification for search-guided learning,
 evaluation and decentralized cooperation; this page summarizes only the first five.
 

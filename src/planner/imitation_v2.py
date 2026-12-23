@@ -54,7 +54,10 @@ def legal_actions_for_state(state: WorldState) -> LegalActions:
 def masked_logits(logits: Tensor, legal_mask: Tensor) -> Tensor:
     """Leave every legal logit unchanged; replace illegal logits with -infinity."""
     if (
-        logits.shape != legal_mask.shape
+        logits.ndim < 1
+        or not logits.is_floating_point()
+        or logits.device != legal_mask.device
+        or logits.shape != legal_mask.shape
         or legal_mask.dtype != torch.bool
         or logits.shape[-1] != len(ACTION_KINDS)
         or not legal_mask.any(dim=-1).all()
@@ -301,6 +304,15 @@ def pack_examples(examples: Sequence[ExpertExample]) -> SupervisedBatch:
     selected = torch.zeros((b, n), dtype=torch.long)
     marginals = torch.zeros((b, n, len(ACTION_KINDS)), dtype=torch.float32)
     for i, e in enumerate(examples):
+        if e.legal.ids != e.encoded.agent_ids:
+            raise ValueError(f"{e.record_id}: legal actions and encoded agents differ")
+        if e.policy_enabled and (
+            not e.optimal
+            or len(set(e.optimal)) != len(e.optimal)
+            or e.selected not in e.optimal
+            or any(len(a) != n or a not in e.legal.tuples for a in e.optimal)
+        ):
+            raise ValueError(f"{e.record_id}: missing, duplicate or illegal optimal joint target")
         count = len(e.legal.tuples)
         legal[i] = torch.tensor(e.legal.tuples[0])  # safe padded gather
         legal[i, :count] = torch.tensor(e.legal.tuples)
@@ -337,15 +349,84 @@ def joint_log_scores(log_probs: Tensor, legal_joint: Tensor) -> Tensor:
     )
 
 
+def optimal_joint_probability_loss(
+    logits: Tensor,
+    legal_masks: Tensor,
+    optimal_actions: Tensor,
+    validity: Tensor | None = None,
+) -> Tensor:
+    """Mean -log unconditional optimal mass of independently sampled actions.
+
+    Accept [agents, actions] or [states, agents, actions] logits, with
+    [optimal joints, agents] or [states, joints, agents] target indices.
+    Optional validity masks exclude padding; distinct active tuples count once.
+    Full joint legality and complete-set membership are checked at packing
+    against the simulator's authoritative legal tuples.
+    """
+    if logits.ndim not in (2, 3) or optimal_actions.ndim != logits.ndim:
+        raise ValueError("Expected state or batch logits and matching joint-action indices")
+    if validity is None:
+        validity = torch.ones(optimal_actions.shape[:-1], dtype=torch.bool, device=logits.device)
+    if (
+        optimal_actions.dtype != torch.long
+        or validity.dtype != torch.bool
+        or optimal_actions.device != logits.device
+        or validity.device != logits.device
+        or validity.shape != optimal_actions.shape[:-1]
+        or optimal_actions.shape[-1] != logits.shape[-2]
+        or optimal_actions.shape[:-2] != logits.shape[:-2]
+        or logits.numel() == 0
+    ):
+        raise ValueError("Invalid joint target shape, dtype or device")
+    if logits.ndim == 2:
+        logits = logits.unsqueeze(0)
+        legal_masks = legal_masks.unsqueeze(0)
+        optimal_actions = optimal_actions.unsqueeze(0)
+        validity = validity.unsqueeze(0)
+    if not validity.any(-1).all():
+        raise ValueError("Each policy-supervised state needs at least one optimal joint action")
+    active = optimal_actions[validity]
+    if ((active < 0) | (active >= logits.shape[-1])).any():
+        raise ValueError("Optimal action index out of bounds")
+    # Padding can contain arbitrary indices and must never enter the gather.
+    indices = optimal_actions.masked_fill(~validity[..., None], 0)
+    lp = masked_log_probabilities(logits, legal_masks)
+    supported = (
+        legal_masks[:, None]
+        .expand(-1, indices.shape[1], -1, -1)
+        .gather(-1, indices[..., None])
+        .squeeze(-1)
+        .all(-1)
+    )
+    if (~supported & validity).any():
+        raise ValueError("Optimal joint contains an individually illegal action")
+    duplicates = (indices[:, :, None, :] == indices[:, None, :, :]).all(-1)
+    pairs = validity[:, :, None] & validity[:, None, :]
+    if (duplicates & pairs).triu(diagonal=1).any():
+        raise ValueError("Duplicate optimal joint action")
+    scores = joint_log_scores(lp, indices).masked_fill(~validity, -torch.inf)
+    loss = -torch.logsumexp(scores, dim=-1).mean()
+    if not torch.isfinite(loss):
+        raise ValueError("Nonfinite optimal joint probability loss")
+    return loss
+
+
 def policy_loss(logits: Tensor, batch: SupervisedBatch, mode: str) -> tuple[Tensor, int]:
     enabled = batch.policy_enabled
     count = int(enabled.sum())
-    if mode not in ("hard", "soft", "joint"):
+    if mode not in ("hard", "soft", "joint", "optimal_joint"):
         raise ValueError("Unknown supervision mode")
     if not count:
         return logits.sum() * 0, count
     if mode != "hard" and any(e.policy_enabled and not e.complete for e in batch.examples):
         raise ValueError("Soft or joint supervision requires the complete optimal action set")
+    if mode == "optimal_joint":
+        optimal = batch.joint_targets[enabled] > 0
+        if (optimal & ~batch.legal_joint_enabled[enabled]).any():
+            raise ValueError("Optimal target is outside the legal joint set")
+        return optimal_joint_probability_loss(
+            logits[enabled], batch.mask[enabled], batch.legal_joint[enabled], optimal
+        ), count
     lp = masked_log_probabilities(logits[enabled], batch.mask[enabled])
     if mode == "hard":
         loss = -lp.gather(-1, batch.selected[enabled, :, None]).squeeze(-1).mean(-1)
